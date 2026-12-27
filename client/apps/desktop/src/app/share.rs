@@ -288,6 +288,8 @@ pub(super) fn failure_text(t: &Strings, reason: Option<&str>) -> &'static str {
         Some("timeout") => t.share_timeout,
         Some("offline") => t.share_offline,
         Some("busy") => t.share_busy,
+        Some("permission") => t.share_permission,
+        Some("refused") => t.share_refused,
         _ => t.share_capture,
     }
 }
@@ -1359,10 +1361,18 @@ mod tests {
 
     #[test]
     fn every_failure_code_has_its_own_text() {
-        let texts: Vec<&str> = ["unsupported", "timeout", "offline", "busy", "capture"]
-            .into_iter()
-            .map(|code| failure_text(&PT, Some(code)))
-            .collect();
+        let texts: Vec<&str> = [
+            "unsupported",
+            "timeout",
+            "offline",
+            "busy",
+            "permission",
+            "refused",
+            "capture",
+        ]
+        .into_iter()
+        .map(|code| failure_text(&PT, Some(code)))
+        .collect();
         let mut unique = texts.clone();
         unique.sort();
         unique.dedup();

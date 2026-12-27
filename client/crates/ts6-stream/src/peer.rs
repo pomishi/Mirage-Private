@@ -376,6 +376,37 @@ struct ReportingEstimator {
     /// Packets the viewer has reported on: zero means no feedback arrives.
     reported: Arc<AtomicU64>,
     loss: Arc<Loss>,
+    seen: Arrived,
+}
+
+/// The newest packets known to have arrived, by stream and RTP number.
+#[derive(Default)]
+struct Arrived(std::collections::VecDeque<(u32, u16)>);
+
+/// Enough for every packet between one and its copy.
+const ARRIVED_KEPT: usize = 512;
+
+impl Arrived {
+    /// Drops the "lost" reports of copies. A packet sent a second time (the
+    /// sound's redundancy, a retransmission) is refused by the viewer as a
+    /// replay and reported as never arriving. Counting that as loss pushed
+    /// the rate down to its floor and kept the redundancy on for good.
+    fn without_copies(&mut self, reports: &[PacketReport]) -> Vec<PacketReport> {
+        let mut kept = Vec::with_capacity(reports.len());
+        for report in reports {
+            let packet = (report.ssrc, report.rtp_sequence_number);
+            if report.arrived {
+                if self.0.len() == ARRIVED_KEPT {
+                    self.0.pop_front();
+                }
+                self.0.push_back(packet);
+            } else if self.0.contains(&packet) {
+                continue;
+            }
+            kept.push(report.clone());
+        }
+        kept
+    }
 }
 
 /// Packets the viewer reported as lost, and when it last did.
@@ -406,6 +437,7 @@ impl BandwidthEstimator for ReportingEstimator {
     fn on_reports(&mut self, now: Instant, reports: &[PacketReport]) {
         self.reported
             .fetch_add(reports.len() as u64, Ordering::Relaxed);
+        let reports = &self.seen.without_copies(reports)[..];
         let lost = reports.iter().filter(|r| !r.arrived).count() as u64;
         if lost > 0 {
             self.loss.packets.fetch_add(lost, Ordering::Relaxed);
@@ -663,6 +695,7 @@ impl Publisher {
                 target_bps: Arc::clone(&target_bps),
                 reported: Arc::clone(&reported),
                 loss: Arc::clone(&loss),
+                seen: Arrived::default(),
             }
         });
         let mut media = MediaEngine::default();
@@ -1161,6 +1194,7 @@ mod rate_tests {
             target_bps: Arc::clone(&target_bps),
             reported: Arc::default(),
             loss: Arc::default(),
+            seen: Arrived::default(),
         };
         estimator.publish();
         assert_eq!(estimator.target_bitrate(), 9_000_000.0);
@@ -1302,5 +1336,39 @@ mod addr_tests {
         }
         // A peer pinned to one address stays on it.
         assert_eq!(udp_addrs(IpAddr::V4(Ipv4Addr::LOCALHOST)), ["127.0.0.1:0"]);
+    }
+}
+
+#[cfg(test)]
+mod arrived_tests {
+    use super::*;
+
+    fn report(sequence: u16, arrived: bool) -> PacketReport {
+        PacketReport {
+            ssrc: 7,
+            id: 0,
+            rtp_sequence_number: sequence,
+            is_twcc: true,
+            twcc_sequence_number: 0,
+            size: 100,
+            arrived,
+            departure: Instant::now(),
+            arrival: None,
+            ecn: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_refused_copy_is_not_a_loss_but_a_missing_packet_is() {
+        let mut seen = Arrived::default();
+        let kept = seen.without_copies(&[report(1, true), report(1, false), report(2, false)]);
+        let lost: Vec<u16> = kept
+            .iter()
+            .filter(|r| !r.arrived)
+            .map(|r| r.rtp_sequence_number)
+            .collect();
+        assert_eq!(lost, vec![2]);
+        // The copy of a packet from an earlier feedback message.
+        assert!(seen.without_copies(&[report(1, false)]).is_empty());
     }
 }

@@ -175,6 +175,27 @@ impl ShareRegistry {
         self.end("stopped", None, now)
     }
 
+    /// The server refused `setupstream`: nothing was announced, so there is
+    /// nothing to cancel and the next try may start at once.
+    pub fn on_rejected(&mut self, missing_permission: bool, now: Instant) -> Vec<Action> {
+        match self.phase {
+            Phase::Announcing { .. } => {
+                let reason = if missing_permission {
+                    "permission"
+                } else {
+                    "refused"
+                };
+                self.phase = Phase::Capturing { since: now };
+                self.end("failed", Some(reason), now)
+            }
+            Phase::Cancelling { .. } => {
+                self.phase = Phase::Idle;
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     pub fn on_worker(&mut self, event: ShareEvent, now: Instant) -> Vec<Action> {
         match event {
             ShareEvent::CaptureReady => {
@@ -502,6 +523,32 @@ mod tests {
         let setup = sends(&actions, "setupstream");
         assert_eq!(arg(setup[0], "audio"), "1");
         assert!(!r.is_idle());
+    }
+
+    #[test]
+    fn a_refused_announcement_ends_at_once_and_can_be_retried() {
+        let now = Instant::now();
+        let mut r = ShareRegistry::default();
+        let start = |r: &mut ShareRegistry| {
+            r.start(
+                OWN,
+                CaptureSource::Monitor(None),
+                Quality::default(),
+                false,
+                now,
+            )
+        };
+        start(&mut r);
+        r.on_worker(ShareEvent::CaptureReady, now);
+        let actions = r.on_rejected(true, now);
+        assert!(closes(&actions));
+        assert_eq!(published(&actions), vec![("failed", Some("permission"), 0)]);
+        assert_eq!(published(&start(&mut r)), vec![("starting", None, 0)]);
+        // Stopped while announcing, then refused: no 30 s wait either.
+        r.on_worker(ShareEvent::CaptureReady, now);
+        r.stop(now);
+        assert!(r.on_rejected(false, now).is_empty());
+        assert!(r.is_idle());
     }
 
     #[test]

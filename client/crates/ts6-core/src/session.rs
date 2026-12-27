@@ -65,6 +65,12 @@ pub enum Item {
     },
     /// The server refused or failed a file transfer.
     FileFailed { handle: u16, error: String },
+    /// The server refused a command sent with [`Session::send_command_watched`].
+    CommandFailed {
+        name: &'static str,
+        missing_permission: bool,
+        error: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -137,6 +143,8 @@ pub struct Session {
     config: ClientConfig,
     /// Items consumed while waiting for a command result, replayed to the caller.
     pending: VecDeque<Item>,
+    /// Commands whose refusal the caller wants to hear about.
+    watched: Vec<(MessageHandle, &'static str)>,
     /// Voice frames handed to the transport so far (surfaced to the UI).
     audio_frames_sent: u64,
     /// While set, captured voice goes to these targets, not to the channel.
@@ -219,6 +227,7 @@ impl Session {
             con,
             config,
             pending: VecDeque::new(),
+            watched: Vec::new(),
             audio_frames_sent: 0,
             whisper: None,
             end_reason: None,
@@ -322,6 +331,11 @@ impl Session {
             }
             StreamItem::DisconnectedTemporarily(_) => self.pending.push_back(Item::Reconnecting),
             StreamItem::Audio(packet) => self.pending.push_back(Item::Audio(packet)),
+            StreamItem::MessageResult(handle, result) => {
+                if let Some(item) = self.command_result(handle, result) {
+                    self.pending.push_back(item);
+                }
+            }
             other => {
                 if let Some(item) = file_item(other) {
                     self.pending.push_back(item);
@@ -394,7 +408,12 @@ impl Session {
                     return Some(Item::Reconnecting);
                 }
                 Ok(StreamItem::Audio(packet)) => return Some(Item::Audio(packet)),
-                Ok(StreamItem::MessageResult(..)) => continue,
+                Ok(StreamItem::MessageResult(handle, result)) => {
+                    match self.command_result(handle, result) {
+                        Some(item) => return Some(item),
+                        None => continue,
+                    }
+                }
                 Ok(other) => match file_item(other) {
                     Some(item) => return Some(item),
                     None => continue,
@@ -463,7 +482,7 @@ impl Session {
                 Some(Item::Reconnecting)
             }
             StreamItem::Audio(packet) => Some(Item::Audio(packet)),
-            StreamItem::MessageResult(..) => None,
+            StreamItem::MessageResult(handle, result) => self.command_result(handle, result),
             other => file_item(other),
         }
     }
@@ -620,6 +639,37 @@ impl Session {
         Ok(handle)
     }
 
+    /// Fire-and-forget, but a refusal comes back as [`Item::CommandFailed`]
+    /// through the normal poll.
+    pub fn send_command_watched(
+        &mut self,
+        name: &'static str,
+        args: &[(&str, String)],
+    ) -> Result<()> {
+        let handle = self.send_command_no_wait(name, args)?;
+        // Answers normally arrive at once; a silent server must not grow this.
+        if self.watched.len() >= 32 {
+            self.watched.remove(0);
+        }
+        self.watched.push((handle, name));
+        Ok(())
+    }
+
+    fn command_result(
+        &mut self,
+        handle: MessageHandle,
+        result: std::result::Result<(), tsclientlib::CommandError>,
+    ) -> Option<Item> {
+        let at = self.watched.iter().position(|(h, _)| *h == handle)?;
+        let (_, name) = self.watched.remove(at);
+        let error = result.err()?;
+        Some(Item::CommandFailed {
+            name,
+            missing_permission: error.missing_permission.is_some(),
+            error: error.to_string(),
+        })
+    }
+
     /// Await the result of a command sent earlier, replaying other events.
     pub async fn wait_result(&mut self, name: &str, handle: MessageHandle) -> Result<()> {
         let deadline = Instant::now() + Duration::from_secs(15);
@@ -639,6 +689,12 @@ impl Session {
                         ),
                         None => anyhow!("server rejected `{name}`: {err}"),
                     });
+                }
+                // Another command's refusal, still owed to the caller.
+                StreamItem::MessageResult(other, result) => {
+                    if let Some(item) = self.command_result(other, result) {
+                        self.pending.push_back(item);
+                    }
                 }
                 StreamItem::BookEvents(events) => self.book(events),
                 StreamItem::UnknownCommand { name, content } => self

@@ -732,6 +732,24 @@ async fn session_task(
                         // our streams gone. End the session instead: the frontend
                         // shows it, reconnects and restores the channel, and the
                         // new session sends the mute switches again.
+                        Item::CommandFailed {
+                            name,
+                            missing_permission,
+                            error,
+                        } => {
+                            tracing::warn!(name, %error, "server refused a command");
+                            if name == "setupstream" {
+                                let actions = share
+                                    .on_rejected(missing_permission, std::time::Instant::now());
+                                share_actions(
+                                    actions,
+                                    Some(&mut *active),
+                                    &mut sharer,
+                                    &events,
+                                    &internal,
+                                );
+                            }
+                        }
                         Item::Reconnecting => {
                             lost = true;
                             dropped = true;
@@ -1173,8 +1191,8 @@ fn share_actions(
         match action {
             share::Action::Send(name, args) => {
                 if let Some(active) = session.as_deref_mut() {
-                    if let Err(error) = active.send_command_no_wait(name, &args) {
-                        tracing::debug!(%error, name, "share command failed");
+                    if let Err(error) = active.send_command_watched(name, &args) {
+                        tracing::warn!(%error, name, "share command failed");
                     }
                 }
             }

@@ -4,6 +4,13 @@ Entries describe repository changes. Tagged releases are published as GitHub rel
 
 ## Unreleased
 
+- Screen share: the picture no longer drops to 300 kbps and stays there after
+  one lost packet. The repeated sound packets were counted as losses.
+- Screen share: when the server refuses the share, Mirage says so (and whether
+  a permission is missing), logs the server's answer and allows a new try at once.
+
+## 0.2.20
+
 - Stream sound: an adaptive buffer on the viewer reorders, conceals and no longer cuts on every hiccup; the sharer repeats packets while there is loss and keeps picture and sound on one clock.
 - A still screen keeps reaching viewers, including someone who joins while nothing moves.
 - The microphone falls back to the default device when the chosen one is busy, deafen also silences watched streams, and the shared sound recovers if the audio service restarts.

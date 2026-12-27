@@ -393,6 +393,7 @@ fn print_item(item: &Item) {
         }
         Item::IdentityLevel(level) => println!("[identity] level {level}"),
         Item::Reconnecting => println!("[link] reconnecting"),
+        Item::CommandFailed { name, error, .. } => println!("[error] {name}: {error}"),
         Item::Audio(_) => {}
         // The CLI never requests file transfers.
         Item::FileDownload { handle, .. } | Item::FileUpload { handle, .. } => {
