@@ -4,6 +4,11 @@ Entries describe repository changes. Tagged releases are published as GitHub rel
 
 ## Unreleased
 
+- Screen share: the rate no longer goes below 1 Mbit/s, under which the viewer
+  fell further and further behind.
+
+## 0.2.21
+
 - Screen share: the picture no longer drops to 300 kbps and stays there after
   one lost packet. The repeated sound packets were counted as losses.
 - Screen share: when the server refuses the share, Mirage says so (and whether

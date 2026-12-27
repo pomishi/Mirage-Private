@@ -466,7 +466,10 @@ impl BandwidthEstimator for ReportingEstimator {
 /// A path that lost a packet is treated as lossy for this long.
 const LOSSY_FOR: Duration = Duration::from_secs(15);
 /// Bounds of the send-rate estimate, in kbit/s.
-const MIN_TARGET_KBPS: f64 = 300.0;
+/// The floor has to carry what goes out even then (the smallest picture, which
+/// an encoder overshoots, and the sound sent twice), or the pacer's queue only
+/// grows and the viewer falls further behind.
+const MIN_TARGET_KBPS: f64 = 1_000.0;
 /// What the path may carry, over what the picture may use: room for the sound,
 /// packet headers and retransmissions, so the pacer's queue always drains.
 const PACING_HEADROOM: f64 = 1.5;
@@ -688,7 +691,7 @@ impl Publisher {
         let reported = Arc::new(AtomicU64::new(0));
         let loss = Arc::new(Loss::default());
         let estimator = ceiling_kbps.map(|ceiling| {
-            let ceiling = f64::from(ceiling.max(300)) * 1000.0;
+            let ceiling = f64::from(ceiling).max(MIN_TARGET_KBPS) * 1000.0;
             target_bps.store(ceiling as u64, Ordering::Relaxed);
             ReportingEstimator {
                 inner: Gcc::new(ceiling, MIN_TARGET_KBPS * 1000.0, ceiling),
