@@ -945,9 +945,6 @@ async fn session_task(
             }
             other => other,
         };
-        // Deafened means the streams being watched too: the server only stops
-        // the voices.
-        ts6_audio::set_deafened(engine.mute.wanted().1);
         // The computer's sound follows the share: off as soon as none is running.
         if share.is_idle() && pending_share.is_none() && share_sound.is_some() {
             share_sound = None;
@@ -1116,9 +1113,12 @@ fn begin_share(
 
 /// Captures the sound of a share while alive: everything but Mirage for a
 /// screen, only the window's program for a window; the share worker reads it from `ts6_audio::system_audio`.
+/// Mirage's own window gets the streams watched in it, never the call.
 pub struct ShareSound {
     #[cfg(windows)]
-    _capture: ts6_audio::loopback::Loopback,
+    _capture: Option<ts6_audio::loopback::Loopback>,
+    #[cfg(windows)]
+    _tap: Option<ts6_audio::StreamTap>,
 }
 
 impl ShareSound {
@@ -1130,13 +1130,22 @@ impl ShareSound {
                 share_media::CaptureSource::Monitor(_) => Loopback::start(std::process::id()),
                 // Never the whole computer instead: the person chose one window.
                 share_media::CaptureSource::Window(window) => {
+                    if share_media::is_own_window(window) {
+                        return Ok(Self {
+                            _capture: None,
+                            _tap: Some(ts6_audio::StreamTap::start()),
+                        });
+                    }
                     let program = share_media::window_sound_process(window)
                         .ok_or("this window's sound cannot be told apart")?;
                     Loopback::start_only(program)
                 }
             };
             capture
-                .map(|capture| Self { _capture: capture })
+                .map(|capture| Self {
+                    _capture: Some(capture),
+                    _tap: None,
+                })
                 .map_err(|error| format!("{error:#}"))
         }
         #[cfg(not(windows))]

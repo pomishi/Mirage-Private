@@ -4,6 +4,13 @@ Entries describe repository changes. Tagged releases are published as GitHub rel
 
 ## Unreleased
 
+- Muting the call's sound no longer mutes the screen you are watching; the
+  stream has its own volume.
+- Sharing Mirage's own window sends the sound of the screens you are watching,
+  without the voices of the call.
+
+## 0.2.22
+
 - Screen share: the rate no longer goes below 1 Mbit/s, under which the viewer
   fell further and further behind.
 

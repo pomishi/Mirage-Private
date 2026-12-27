@@ -13,6 +13,11 @@ struct Process {
     exe: String,
 }
 
+/// Whether the window belongs to this process.
+pub fn is_own_window(window: i64) -> bool {
+    window_pid(HWND(window as isize as *mut _)) == std::process::id()
+}
+
 /// The process whose tree plays the window's sound, or `None` when capturing
 /// that tree would take in other programs or this one: the caller must then
 /// share no sound, never the whole computer's.

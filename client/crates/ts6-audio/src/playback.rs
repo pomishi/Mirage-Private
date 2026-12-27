@@ -79,16 +79,6 @@ impl Monitor {
     }
 }
 
-/// Our own "do not hear anything" switch. The server stops sending us voices,
-/// but a stream being watched comes straight from the other person.
-static DEAFENED: AtomicBool = AtomicBool::new(false);
-
-/// Silences the voices and streams played here; notification sounds and the
-/// microphone monitor are still heard.
-pub fn set_deafened(deafened: bool) {
-    DEAFENED.store(deafened, Ordering::Relaxed);
-}
-
 /// Highest per-user volume (400%).
 pub const MAX_PEER_VOLUME: f32 = 4.0;
 
@@ -199,6 +189,45 @@ impl Playback {
     }
 }
 
+/// Set while the share's sound is the streams watched here.
+static TAP: AtomicBool = AtomicBool::new(false);
+
+/// Feeds [`system_audio`](crate::system_audio::system_audio) with the streams
+/// being watched, and nothing else Mirage plays, until dropped. It is the sound
+/// of a share of Mirage's own window: the voices of the call must not go back
+/// to the people in it.
+pub struct StreamTap(());
+
+impl StreamTap {
+    pub fn start() -> Self {
+        crate::system_audio::system_audio().set_on(true);
+        TAP.store(true, Ordering::Relaxed);
+        Self(())
+    }
+}
+
+impl Drop for StreamTap {
+    fn drop(&mut self) {
+        TAP.store(false, Ordering::Relaxed);
+        crate::system_audio::system_audio().set_on(false);
+    }
+}
+
+/// Adds the watched streams to `mono`, and hands them alone to a [`StreamTap`].
+fn mix_streams(sinks: &[crate::stream_audio::StreamAudio], mono: &mut [f32]) {
+    let mut streams = vec![0.0; mono.len()];
+    for sink in sinks {
+        sink.mix_into(&mut streams);
+    }
+    for (out, sample) in mono.iter_mut().zip(&streams) {
+        *out += sample;
+    }
+    if TAP.load(Ordering::Relaxed) {
+        let stereo: Vec<f32> = streams.iter().flat_map(|&s| [s, s]).collect();
+        crate::system_audio::system_audio().push(&stereo);
+    }
+}
+
 /// Pulls mono 48 kHz audio from the mixer and converts it to the device format.
 struct Renderer {
     mixer: Arc<std::sync::Mutex<Mixer>>,
@@ -258,13 +287,7 @@ impl Renderer {
                 }
                 mixer.render_mono(RENDER_CHUNK)
             };
-            for sink in crate::stream_audio::stream_sinks() {
-                sink.mix_into(&mut mono);
-            }
-            if DEAFENED.load(Ordering::Relaxed) {
-                // Still pulled, so nothing old plays when it is turned off.
-                mono.fill(0.0);
-            }
+            mix_streams(crate::stream_audio::stream_sinks(), &mut mono);
             self.monitor.mix_into(&mut mono);
             if let Ok(mut cues) = self.cues.try_lock() {
                 let n = mono.len().min(cues.len());

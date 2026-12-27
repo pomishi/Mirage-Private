@@ -38,6 +38,6 @@ pub use monitors::{list_monitors, MonitorInfo};
 #[cfg(windows)]
 pub use thumbnail::{thumbnail, Thumbnail};
 #[cfg(windows)]
-pub use window_sound::window_sound_process;
+pub use window_sound::{is_own_window, window_sound_process};
 #[cfg(windows)]
 pub use windows_list::{list_windows, WindowInfo};
