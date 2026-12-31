@@ -100,6 +100,25 @@ async fn muting_while_talking_sends_the_end_marker_and_nothing_else() {
 
 #[cfg(test)]
 #[test]
+fn our_voice_starting_or_stopping_is_published_at_once() {
+    let mut engine = AudioEngine::new();
+    // Far from due by time alone, however slow the test machine is.
+    let publish = |engine: &mut AudioEngine, on| {
+        engine.mark_published(on);
+        engine.last_publish += Duration::from_secs(60);
+    };
+    publish(&mut engine, false);
+    assert!(!engine.stats_due());
+    engine.tone = true; // counts as talking
+    assert!(engine.stats_due());
+    publish(&mut engine, true);
+    assert!(!engine.stats_due());
+    engine.set_mic_muted(true);
+    assert!(engine.stats_due());
+}
+
+#[cfg(test)]
+#[test]
 fn required_ptt_keeps_an_unbound_key_from_selecting_continuous_capture() {
     for binding in [None, Some(String::new()), Some("  ".into())] {
         let mut config = AudioConfig::default();
@@ -131,6 +150,8 @@ pub struct AudioEngine {
     rx_packets: u64,
     speaking: std::collections::HashMap<u16, Instant>,
     last_publish: Instant,
+    /// Whether our voice was going out in the last published counters.
+    published_transmitting: bool,
     /// The configuration currently applied, to tell threshold-only changes apart.
     applied: Option<AudioConfig>,
     /// Per-client playback volume, reapplied when playback restarts.
@@ -167,6 +188,7 @@ impl AudioEngine {
             rx_packets: 0,
             speaking: Default::default(),
             last_publish: Instant::now(),
+            published_transmitting: false,
             applied: None,
             volumes: Default::default(),
             monitor: Default::default(),
@@ -422,13 +444,16 @@ impl AudioEngine {
         self.switches = (false, false);
     }
 
-    /// Snapshot of the counters for the UI, refreshed at most every 400 ms.
-    pub fn stats_due(&mut self) -> bool {
+    /// Whether the UI needs new counters: regularly, and at once when our own
+    /// voice starts or stops, so our speaking ring does not trail it.
+    pub fn stats_due(&self) -> bool {
         self.last_publish.elapsed() >= STATS_INTERVAL
+            || self.transmitting() != self.published_transmitting
     }
 
-    pub fn mark_published(&mut self) {
+    pub fn mark_published(&mut self, transmitting: bool) {
         self.last_publish = Instant::now();
+        self.published_transmitting = transmitting;
     }
 
     pub fn counters(&mut self) -> Counters {

@@ -4,6 +4,11 @@ Entries describe repository changes. Tagged releases are published as GitHub rel
 
 ## Unreleased
 
+- Your own green ring lights as soon as your voice goes out, instead of up to
+  80 ms later.
+
+## 0.2.23
+
 - Muting the call's sound no longer mutes the screen you are watching; the
   stream has its own volume.
 - Sharing Mirage's own window sends the sound of the screens you are watching,

@@ -483,6 +483,7 @@ fn publish_audio(
     own: Option<ts6_core::OwnNetwork>,
 ) {
     let counters = engine.counters();
+    engine.mark_published(counters.transmitting);
     protocol::publish(
         events,
         &Event::Audio {
@@ -998,7 +999,6 @@ async fn session_task(
                 .unwrap_or(0);
             let own = session.as_ref().and_then(|active| active.own_network());
             publish_audio(&mut engine, &events, tx_frames, own);
-            engine.mark_published();
         }
     }
 }
